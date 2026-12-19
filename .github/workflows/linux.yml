@@ -1,0 +1,41 @@
+name: Linux build
+
+on:
+  push:
+    branches: [beta]
+  pull_request:
+    branches: [beta]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build qt6-base-dev qt6-charts-dev qt6-multimedia-dev libgl-dev
+      - name: Build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DENABLE_STEAMWORKS=OFF
+          cmake --build build
+          ctest --test-dir build --output-on-failure
+      - name: Package
+        run: |
+          cmake --install build --prefix "$PWD/package/SeamenPerformanceOverlay"
+          readelf -d package/SeamenPerformanceOverlay/SeamenPerformanceOverlay | grep -F 'Shared library: [libopenvr_api.so]'
+          ldd package/SeamenPerformanceOverlay/SeamenPerformanceOverlay
+          ! ldd package/SeamenPerformanceOverlay/SeamenPerformanceOverlay | grep -q 'not found'
+          tar -C package -czf SeamenPerformanceOverlay-linux-x86_64.tar.gz SeamenPerformanceOverlay
+          tar -tzf SeamenPerformanceOverlay-linux-x86_64.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SeamenPerformanceOverlay-linux-x86_64
+          path: SeamenPerformanceOverlay-linux-x86_64.tar.gz
+          if-no-files-found: error

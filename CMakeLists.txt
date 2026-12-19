@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 4.0)
+cmake_minimum_required(VERSION 3.22)
 
 project(SeamenPerformanceOverlay)
 set(TARGET_NAME SeamenPerformanceOverlay)
@@ -19,7 +19,6 @@ set(CMAKE_INCLUDE_CURRENT_DIR ON)
 set(CMAKE_AUTOUIC_SEARCH_PATHS ${CMAKE_SOURCE_DIR})
 
 add_executable(SeamenPerformanceOverlay
-        resources-nonbin/SeamenPerformanceOverlay.rc
         src/main.cpp
         src/userinterface/dashboardui.cpp
         src/userinterface/dashboardui.h
@@ -43,7 +42,9 @@ add_executable(SeamenPerformanceOverlay
 
 # IMPORTANT: Change this path to where you have your Qt libraries installed
 # Configuring Qt6 path
-set(CMAKE_PREFIX_PATH "C:/Qt/6.11.0/mingw_64/")
+if (WIN32 AND NOT CMAKE_PREFIX_PATH)
+    set(CMAKE_PREFIX_PATH "C:/Qt/6.11.0/mingw_64/")
+endif ()
 
 # Find Qt6 platforms specific DLLs to build with
 if (WIN32 AND NOT DEFINED CMAKE_TOOLCHAIN_FILE)
@@ -83,6 +84,7 @@ find_package(Qt6 COMPONENTS
         Gui
         Widgets
         OpenGL
+        OpenGLWidgets
         Charts
         Multimedia
         REQUIRED)
@@ -91,9 +93,13 @@ find_package(Qt6 COMPONENTS
 set(OpenVR_ROOT ${CMAKE_SOURCE_DIR}/thirdparty/openvr)
 find_package(OpenVR REQUIRED)
 
-# Configuring Steamworks API location
-set(Steamworks_ROOT ${CMAKE_SOURCE_DIR}/thirdparty/steamworks)
-find_package(SteamworksSDK REQUIRED)
+option(ENABLE_STEAMWORKS "Build Steam achievements and DLC integration" ${WIN32})
+if (ENABLE_STEAMWORKS)
+    set(Steamworks_ROOT ${CMAKE_SOURCE_DIR}/thirdparty/steamworks)
+    find_package(SteamworksSDK REQUIRED)
+    target_compile_definitions(SeamenPerformanceOverlay PRIVATE ENABLE_STEAMWORKS)
+    target_link_libraries(SeamenPerformanceOverlay PRIVATE SteamworksSDK::API)
+endif ()
 
 target_include_directories(SeamenPerformanceOverlay PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_features(SeamenPerformanceOverlay PUBLIC cxx_std_23)
@@ -108,10 +114,10 @@ target_link_libraries(SeamenPerformanceOverlay
         Qt::OpenGLWidgets
         Qt::Multimedia
         OpenVR::API
-        dxgi
-        SteamworksSDK::API
-        pdh
 )
+if (WIN32)
+    target_link_libraries(SeamenPerformanceOverlay PRIVATE dxgi pdh)
+endif ()
 
 # Make all warnings errors etc.
 target_compile_options(SeamenPerformanceOverlay PRIVATE
@@ -131,8 +137,11 @@ set_target_properties(SeamenPerformanceOverlay PROPERTIES
 )
 
 file(COPY ${OpenVR_BINARY} DESTINATION ${CMAKE_BINARY_DIR})
-file(COPY ${SteamworksSDK_BINARY} DESTINATION ${CMAKE_BINARY_DIR})
+if (ENABLE_STEAMWORKS)
+    file(COPY ${SteamworksSDK_BINARY} DESTINATION ${CMAKE_BINARY_DIR})
+endif ()
 
+if (WIN32)
 add_custom_command(
         TARGET SeamenPerformanceOverlay POST_BUILD
         COMMENT "Copying Executable and DLLs"
@@ -140,7 +149,20 @@ add_custom_command(
         COMMAND ${CMAKE_COMMAND} -E copy -t ${OUTPUT_DIR} $<TARGET_RUNTIME_DLLS:SeamenPerformanceOverlay>
         COMMAND_EXPAND_LISTS
 )
+else ()
+    set_target_properties(SeamenPerformanceOverlay PROPERTIES
+            BUILD_RPATH "$ORIGIN"
+            INSTALL_RPATH "$ORIGIN")
+    install(TARGETS SeamenPerformanceOverlay RUNTIME DESTINATION .)
+    install(FILES ${OpenVR_BINARY} DESTINATION .)
+    if (ENABLE_STEAMWORKS)
+        install(FILES ${SteamworksSDK_BINARY} DESTINATION .)
+    endif ()
+    install(DIRECTORY resources/ DESTINATION .)
+    install(FILES LICENSE DESTINATION .)
+endif ()
 
+if (WIN32)
 add_custom_command(
         TARGET SeamenPerformanceOverlay POST_BUILD
         COMMENT "Copying resources to bin"
@@ -151,6 +173,11 @@ add_custom_command(
         "${CMAKE_SOURCE_DIR}/resources"
         "$<TARGET_FILE_DIR:SeamenPerformanceOverlay>"
 )
+else ()
+    add_custom_command(TARGET SeamenPerformanceOverlay POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${CMAKE_SOURCE_DIR}/resources" "$<TARGET_FILE_DIR:SeamenPerformanceOverlay>")
+endif ()
 
 if (MINGW)
     get_filename_component(MINGW_BIN_DIR "${CMAKE_CXX_COMPILER}" DIRECTORY)
@@ -180,3 +207,19 @@ endif ()
 if (WIN32)
     target_sources(SeamenPerformanceOverlay PRIVATE "resources-nonbin/SeamenPerformanceOverlay.rc")
 endif()
+
+include(CTest)
+if (BUILD_TESTING AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_library(test_nvml SHARED tests/fake_nvml.cpp)
+    set_target_properties(test_nvml PROPERTIES OUTPUT_NAME nvidia-ml SOVERSION 1
+            LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/test-fakes")
+    add_executable(test_linux_resources tests/linux_resources.cpp
+            src/systemResourcesHandler.cpp src/systemResourcesHandler.h)
+    target_include_directories(test_linux_resources PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/src)
+    target_link_libraries(test_linux_resources PRIVATE
+            Qt::Core Qt::Gui Qt::Widgets Qt::OpenGL Qt::OpenGLWidgets Qt::Multimedia OpenVR::API)
+    add_test(NAME linux_resources_available COMMAND test_linux_resources)
+    add_test(NAME linux_resources_unavailable COMMAND test_linux_resources unavailable)
+    set_tests_properties(linux_resources_available linux_resources_unavailable PROPERTIES
+            ENVIRONMENT_MODIFICATION "LD_LIBRARY_PATH=path_list_prepend:$<TARGET_FILE_DIR:test_nvml>")
+endif ()

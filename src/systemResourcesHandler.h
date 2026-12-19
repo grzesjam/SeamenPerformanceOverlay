@@ -18,11 +18,16 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #ifndef PERFORMANCEVR_SYSTEMRESOURCESHANDLER_H
 #define PERFORMANCEVR_SYSTEMRESOURCESHANDLER_H
 
+#include <vector>
+#ifdef _WIN32
 #include <windows.h>
 #include <dxgi.h>
-#include <vector>
 #include <pdh.h>
 #include <pdhmsg.h>
+#else
+#include <memory>
+class NvidiaMetrics;
+#endif
 #include <iostream>
 #include <QObject>
 #include <QThread>
@@ -64,8 +69,12 @@ private:
     const qint64 UI_UPDATE_INTERVAL_MS = 2000; // Interval for UI updating
     systemResourceUsage m_systemResourceUsage;
     systemResources m_systemResources;
+#ifdef _WIN32
     PDH_HQUERY m_pdhQuery = nullptr;
     PDH_HCOUNTER m_vramCounter = nullptr;
+#else
+    std::unique_ptr<NvidiaMetrics> m_nvidiaMetrics;
+#endif
 
     bool m_vramWarningTriggered = false;
     bool m_ramWarningTriggered = false;

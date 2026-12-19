@@ -20,6 +20,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "steamvrcontrol/steamvrlogic.h"
 
+#ifdef _WIN32
 SystemResourcesHandler::SystemResourcesHandler(QObject* parent):
     QObject(parent),
     m_pdhQuery(nullptr),
@@ -195,6 +196,132 @@ void SystemResourcesHandler::getSystemGpuTemperature() {
         m_systemResourceUsage.gpuTemperature = static_cast<int>((perfData.Temperature + 5) / 10);
     }
 }
+#else
+#include <fstream>
+#include <sstream>
+
+class NvidiaMetrics {
+public:
+    struct MemoryInfo {
+        unsigned long long total;
+        unsigned long long free;
+        unsigned long long used;
+    };
+    using Device = void*;
+
+    NvidiaMetrics() : library(QStringLiteral("nvidia-ml"), 1) {
+        if (!library.load()) {
+            qWarning() << "NVIDIA telemetry unavailable:" << library.errorString();
+            return;
+        }
+        auto init = reinterpret_cast<int (*)()>(library.resolve("nvmlInit_v2"));
+        shutdown = reinterpret_cast<int (*)()>(library.resolve("nvmlShutdown"));
+        auto getDevice = reinterpret_cast<int (*)(unsigned int, Device*)>(library.resolve("nvmlDeviceGetHandleByIndex_v2"));
+        getMemory = reinterpret_cast<int (*)(Device, MemoryInfo*)>(library.resolve("nvmlDeviceGetMemoryInfo"));
+        getTemperature = reinterpret_cast<int (*)(Device, unsigned int, unsigned int*)>(library.resolve("nvmlDeviceGetTemperature"));
+        if (!init || !shutdown || !getDevice || !getMemory || !getTemperature) {
+            qWarning() << "NVIDIA telemetry unavailable: missing NVML functions";
+            return;
+        }
+        if (init() != 0) {
+            qWarning() << "NVIDIA telemetry unavailable: NVML initialization failed";
+            return;
+        }
+        initialized = true;
+        if (getDevice(0, &device) != 0) {
+            qWarning() << "NVIDIA telemetry unavailable: cannot access GPU 0";
+            device = nullptr;
+        }
+    }
+
+    ~NvidiaMetrics() {
+        if (initialized) shutdown();
+    }
+
+    bool memory(MemoryInfo& info) const {
+        return device && getMemory(device, &info) == 0;
+    }
+    int temperature() const {
+        unsigned int value = 0;
+        return device && getTemperature(device, 0, &value) == 0 ? static_cast<int>(value) : -1;
+    }
+
+private:
+    QLibrary library;
+    Device device = nullptr;
+    bool initialized = false;
+    int (*shutdown)() = nullptr;
+    int (*getMemory)(Device, MemoryInfo*) = nullptr;
+    int (*getTemperature)(Device, unsigned int, unsigned int*) = nullptr;
+};
+
+namespace {
+bool readMemory(float& total, float& used) {
+    std::ifstream file("/proc/meminfo");
+    if (!file) {
+        qWarning() << "Cannot read /proc/meminfo";
+        return false;
+    }
+    unsigned long long totalKiB = 0, availableKiB = 0;
+    bool foundTotal = false, foundAvailable = false;
+    std::string line;
+    while (std::getline(file, line)) {
+        std::istringstream entry(line);
+        std::string key;
+        unsigned long long value;
+        if (!(entry >> key >> value)) continue;
+        if (key == "MemTotal:") { totalKiB = value; foundTotal = true; }
+        if (key == "MemAvailable:") { availableKiB = value; foundAvailable = true; }
+        if (foundTotal && foundAvailable) break;
+    }
+    if (!foundTotal || !foundAvailable || availableKiB > totalKiB) {
+        qWarning() << "Invalid or incomplete /proc/meminfo";
+        return false;
+    }
+    total = static_cast<float>(totalKiB) / (1024.0f * 1024.0f);
+    used = static_cast<float>(totalKiB - availableKiB) / (1024.0f * 1024.0f);
+    return true;
+}
+}
+
+SystemResourcesHandler::SystemResourcesHandler(QObject* parent)
+    : QObject(parent), m_nvidiaMetrics(std::make_unique<NvidiaMetrics>()) {
+    m_systemResources.systemVram = -1;
+    m_systemResourceUsage.vramUsage = -1;
+    getSystemTotalVram();
+    getSystemTotalRam();
+}
+
+SystemResourcesHandler::~SystemResourcesHandler() = default;
+
+void SystemResourcesHandler::getSystemTotalRam() {
+    readMemory(m_systemResources.systemRam, m_systemResourceUsage.ramUsage);
+}
+
+void SystemResourcesHandler::getSystemRamUsage() {
+    readMemory(m_systemResources.systemRam, m_systemResourceUsage.ramUsage);
+}
+
+void SystemResourcesHandler::getSystemTotalVram() {
+    NvidiaMetrics::MemoryInfo info{};
+    if (m_nvidiaMetrics->memory(info))
+        m_systemResources.systemVram = static_cast<float>(info.total) / (1024.0f * 1024.0f * 1024.0f);
+}
+
+void SystemResourcesHandler::getSystemVramUsage() {
+    NvidiaMetrics::MemoryInfo info{};
+    if (m_nvidiaMetrics->memory(info)) {
+        m_systemResources.systemVram = static_cast<float>(info.total) / (1024.0f * 1024.0f * 1024.0f);
+        m_systemResourceUsage.vramUsage = static_cast<float>(info.used) / (1024.0f * 1024.0f * 1024.0f);
+    } else {
+        m_systemResourceUsage.vramUsage = -1;
+    }
+}
+
+void SystemResourcesHandler::getSystemGpuTemperature() {
+    m_systemResourceUsage.gpuTemperature = m_nvidiaMetrics->temperature();
+}
+#endif
 
 void SystemResourcesHandler::startSystemResourcesProcessing() {
     if (!m_pUpdateTimer) {
@@ -217,14 +344,14 @@ void SystemResourcesHandler::processSystemResources() {
     getSystemRamUsage();
     getSystemVramUsage();
     getSystemGpuTemperature();
-    if (m_systemResources.systemVram - m_systemResourceUsage.vramUsage < 0.5 && !m_vramWarningTriggered) {
+    if (m_systemResources.systemVram > 0 && m_systemResourceUsage.vramUsage >= 0 && m_systemResources.systemVram - m_systemResourceUsage.vramUsage < 0.5 && !m_vramWarningTriggered) {
         emit notifyUser("VRAM is almost full. - Prevent performance degradation, lower "
                             "render resolution, texture settings, or hide avatars.", SteamVRLogic::notificationType::alert, vr::k_unTrackedDeviceIndexInvalid);
         m_vramWarningTriggered = true;
     }
     else if (m_systemResources.systemVram - m_systemResourceUsage.vramUsage > 0.5 && m_vramWarningTriggered) m_vramWarningTriggered = false;
 
-    if (m_systemResources.systemRam - m_systemResourceUsage.ramUsage < 0.5 && !m_ramWarningTriggered) {
+    if (m_systemResources.systemRam > 0 && m_systemResources.systemRam - m_systemResourceUsage.ramUsage < 0.5 && !m_ramWarningTriggered) {
         emit notifyUser("RAM is almost full. - Prevent performance degradation, close "
                             "background apps such as browsers, Discord, etc.", SteamVRLogic::notificationType::alert, vr::k_unTrackedDeviceIndexInvalid);
         m_ramWarningTriggered = true;

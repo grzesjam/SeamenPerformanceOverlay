@@ -62,7 +62,6 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <QTimer>
 #include <QSurfaceFormat>
 #include <memory>
-#include <steam_api.h>
 #include "userinterface/dashboardui.h"
 #include "userinterface/panicdashboard.h"
 #include "steamvrcontrol/steamvrlogic.h"

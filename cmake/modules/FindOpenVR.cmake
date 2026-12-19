@@ -39,6 +39,7 @@ find_library(OpenVR_LIBRARY
         DOC "OpenVR API library")
 mark_as_advanced(OpenVR_LIBRARY)
 
+if (WIN32)
 find_file(OpenVR_BINARY
         NAMES
         openvr_api.dll
@@ -49,6 +50,9 @@ find_file(OpenVR_BINARY
         DOC
         "OpenVR API library")
 mark_as_advanced(OpenVR_BINARY)
+else ()
+    set(OpenVR_BINARY "${OpenVR_LIBRARY}")
+endif ()
 
 include(FindPackageHandleStandardArgs)
 find_package_handle_standard_args(OpenVR
@@ -61,11 +65,14 @@ if (OpenVR_FOUND)
     # OpenVR API requires the client DLL.
     if (NOT TARGET OpenVR::API)
         add_library(OpenVR::API SHARED IMPORTED)
-        set_target_properties(OpenVR::API
-                PROPERTIES
-                IMPORTED_IMPLIB "${OpenVR_LIBRARY}"
+        set_target_properties(OpenVR::API PROPERTIES
                 IMPORTED_LOCATION "${OpenVR_BINARY}"
                 INTERFACE_INCLUDE_DIRECTORIES "${OpenVR_INCLUDE_DIR}")
+        if (WIN32)
+            set_target_properties(OpenVR::API PROPERTIES IMPORTED_IMPLIB "${OpenVR_LIBRARY}")
+        else ()
+            set_target_properties(OpenVR::API PROPERTIES IMPORTED_NO_SONAME TRUE)
+        endif ()
     endif ()
 
     # OpenVR Driver API is header only.

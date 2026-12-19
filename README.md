@@ -14,7 +14,7 @@ The frame time consistency graph is a first among VR Overlays and allows users t
 
 ## Compatability
 As long as you connect to SteamVR, this overlay *should* work with any headset and controllers. Or even without controllers!
-For the time being the overlay only supports Windows. However, Linux support is planned.
+Windows is supported. Linux support is experimental and targets NVIDIA's proprietary driver and SteamVR on X11 (or an XWayland session).
 
 
 ## Gallery
@@ -36,6 +36,17 @@ Do not move files outside the folder, all files must remain in one folder.
 The overlay will install itself to SteamVR the first time it is ran. The next time you launch SteamVR, the overlay will launch automatically. This can be changed inside the SteamVR settings under "Startup Overlay Apps". 
 > [!IMPORTANT]
 > If you have the Steam version of this overlay installed, it can interfere with the GitHub version and vice versa. It is recommended to keep one at a time.
+
+### Linux (experimental)
+Download the `SeamenPerformanceOverlay-linux-x86_64` artifact from a successful Linux build in GitHub Actions and extract its `.tar.gz`. Install SteamVR, the NVIDIA proprietary driver (including NVML), and the Qt 6 runtime libraries and platform plugins. On Ubuntu 24.04:
+
+```bash
+sudo apt install libqt6core6t64 libqt6gui6t64 libqt6widgets6t64 libqt6opengl6t64 libqt6openglwidgets6t64 libqt6charts6 libqt6multimedia6 qt6-qpa-plugins
+cd SeamenPerformanceOverlay
+QT_QPA_PLATFORM=xcb ./SeamenPerformanceOverlay
+```
+
+Start SteamVR first and keep the extracted directory in a permanent location: SteamVR registers its manifest for automatic startup. NVIDIA VRAM and temperature readings use NVML's first GPU (index 0); on multi-GPU systems that may not be the GPU used by SteamVR. If NVML is unavailable, VRAM and temperature are shown as unavailable. The standalone Linux build does not include Steam achievements or DLC integration.
 
 
 ## Features
@@ -88,7 +99,7 @@ All current known bugs can be found on the [Issues page.](https://github.com/Tri
 
 ### Prerequisites
   Qt Framework: You need the community version of Qt installed on your computer. You can download the Qt installer from [qt.io](https://my.qt.io/download). You will have to create a Qt account to access the downloads on that page.
-This project is built using MINGW64 so you will need to install the MINGW64 version of Qt. Qt 6.11 is the version used to build this project but future or older versions can also work. Your mileage may vary. Make sure you install Qt in C:/Qt/6.11.0/mingw_64/. If you install it somewhere else, or a different version, change line 41 of CMakeLists.txt to the directory/version you installed it in.
+The Windows build uses MinGW64 and Qt 6.11. Install Qt in `C:/Qt/6.11.0/mingw_64/`, or set `CMAKE_PREFIX_PATH` to your Qt installation when configuring.
 
 ### Instructions
 Clone the repository. Either download the source code or run:
@@ -97,7 +108,7 @@ git clone https://github.com/Trixxle/SeamenPerformanceOverlay.git --recursive
 ```
 
 > [!NOTE]
-> This project requires steamworks API integration to build, but not to run.
+> The default Windows build requires Steamworks API integration to build, but not to run. The standalone Linux build below does not require the SDK.
 As this overlay uses steam integration it requires the Steam SDK. This SDK is only accessible through Steam's partner program to which you can sign up for [here.](https://partner.steamgames.com/?ref=stebet.net).
 
 he SDK should be included in the directory of this project like this: 
@@ -112,7 +123,17 @@ he SDK should be included in the directory of this project like this:
 
 Build using your IDE of choice. This version is made to work with MinGW. For other compilers you will need to replace the respective DLL's for OpenVR.
 
-It is planned to allow this project to be built without the steam API, for now this is not yet possible.
+On Linux, build the standalone version without the Steamworks SDK:
+
+```bash
+sudo apt install cmake ninja-build g++ qt6-base-dev qt6-charts-dev qt6-multimedia-dev libgl-dev
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DENABLE_STEAMWORKS=OFF
+cmake --build build
+cmake --install build --prefix "$PWD/package/SeamenPerformanceOverlay"
+tar -C package -czf SeamenPerformanceOverlay-linux-x86_64.tar.gz SeamenPerformanceOverlay
+```
+
+Steamworks integration remains enabled by default on Windows; it can be enabled on Linux with `-DENABLE_STEAMWORKS=ON` and a compatible SDK.
 
 ## Contact
 For **feedback, bug reports**, and/or **feature requests**, join the Discord: https://discord.gg/j2skervRuZ 

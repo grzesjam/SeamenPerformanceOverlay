@@ -130,8 +130,12 @@ SteamVRLogic::initializationError SteamVRLogic::Init() {
 
     // create an offscreen surface to attach the context and FBO to
 	m_pOffscreenSurface = std::make_unique<QOffscreenSurface>();
+	m_pOffscreenSurface->setFormat(m_pOpenGLContext->format());
 	m_pOffscreenSurface->create();
-    m_pOpenGLContext->makeCurrent( m_pOffscreenSurface.get() );
+	if (!m_pOffscreenSurface->isValid() || !m_pOpenGLContext->makeCurrent(m_pOffscreenSurface.get())) {
+		qWarning() << "Failed to make the offscreen OpenGL context current.";
+		return eOpenGLFailedToInitialize;
+	}
 
 	m_pScene = std::make_unique<QGraphicsScene>();
 	connect( m_pScene.get(), SIGNAL(changed(const QList<QRectF>&)), this, SLOT( OnSceneChanged(const QList<QRectF>&)) );

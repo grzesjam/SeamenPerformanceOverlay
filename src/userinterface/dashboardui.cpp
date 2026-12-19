@@ -737,7 +737,7 @@ void DashboardUI::setSystemRamUsage(float ramUsage) {
 }
 
 void DashboardUI::setSystemVramUsage(float vramUsage) {
-    ui->vramUsageLabel->setText(QString::number(roundFloat(vramUsage, 1)));
+    ui->vramUsageLabel->setText(vramUsage >= 0 ? QString::number(roundFloat(vramUsage, 1)) : QStringLiteral("N/A"));
 }
 
 void DashboardUI::setSystemRam(float systemRam) {
@@ -745,7 +745,7 @@ void DashboardUI::setSystemRam(float systemRam) {
 }
 
 void DashboardUI::setSystemVram(float systemVram) {
-    ui->totalVramLabel->setText(tr("/") + QString::number(roundFloat(systemVram, 1)) + tr("GB"));
+    ui->totalVramLabel->setText(systemVram >= 0 ? tr("/") + QString::number(roundFloat(systemVram, 1)) + tr("GB") : QString());
 }
 
 void DashboardUI::updateUpdateChartsColors() {

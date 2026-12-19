@@ -16,7 +16,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
 #include "panicdashboard.h"
-#include "ui_panicDashboard.h"
+#include "ui_panicdashboard.h"
 
 panicDashboard::panicDashboard(QWidget *parent) :
     QWidget(parent),
