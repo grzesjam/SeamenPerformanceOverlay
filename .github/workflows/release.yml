@@ -9,9 +9,9 @@ on:
         required: true
         default: beta
       version:
-        description: Version tag, e.g. v2026.8.2p4-L1 (upstream version + -L<linux fork version>)
+        description: Full version (e.g. v2026.8.2p4-L1), only used if the code has no version number
         type: string
-        required: true
+        required: false
       prerelease:
         description: Mark as pre-release
         type: boolean
@@ -25,31 +25,52 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       sha: ${{ steps.resolve.outputs.sha }}
+      version: ${{ steps.version.outputs.version }}
     steps:
-      - name: Validate inputs
-        env:
-          VERSION: ${{ inputs.version }}
-          BRANCH: ${{ inputs.branch }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if ! [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(p[0-9]+)?-L[0-9]+$ ]]; then
-            echo "::error::Version '$VERSION' must look like v2026.8.2p4-L1"
-            exit 1
-          fi
-          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$VERSION" --silent 2>/dev/null; then
-            echo "::error::Tag $VERSION already exists"
-            exit 1
-          fi
-          if ! gh api "repos/$GITHUB_REPOSITORY/branches/$BRANCH" --silent; then
-            echo "::error::Branch '$BRANCH' not found"
-            exit 1
-          fi
       - name: Resolve branch commit
         id: resolve
         env:
           BRANCH: ${{ inputs.branch }}
           GH_TOKEN: ${{ github.token }}
-        run: echo "sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$BRANCH" --jq .sha)" >> "$GITHUB_OUTPUT"
+        run: |
+          if ! sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$BRANCH" --jq .sha); then
+            echo "::error::Branch '$BRANCH' not found"
+            exit 1
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.resolve.outputs.sha }}
+          fetch-depth: 0
+          sparse-checkout: src/userinterface/panicdashboard.ui
+          sparse-checkout-cone-mode: false
+      - name: Determine version
+        id: version
+        env:
+          MANUAL_VERSION: ${{ inputs.version }}
+        run: |
+          # The app version is the text of the versionNumber label shown in the dashboard
+          app=$(sed -n '/name="versionNumber"/,/<\/string>/s/.*<string>\(v[^<]*\)<\/string>.*/\1/p' src/userinterface/panicdashboard.ui | head -n1)
+          git fetch --quiet --tags origin
+          if [[ "$app" =~ ^v[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z]*$ ]]; then
+            last=$(git tag --list "$app-L*" | sed -n "s/^${app//./\\.}-L\([0-9]\+\)$/\1/p" | sort -n | tail -n1)
+            version="$app-L$(( ${last:-0} + 1 ))"
+          elif [ -n "$MANUAL_VERSION" ]; then
+            if ! [[ "$MANUAL_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z]*-L[0-9]+$ ]]; then
+              echo "::error::Version '$MANUAL_VERSION' must look like v2026.8.2p4-L1"
+              exit 1
+            fi
+            version=$MANUAL_VERSION
+          else
+            echo "::error::No version number found in panicdashboard.ui; enter one in the version field"
+            exit 1
+          fi
+          if git rev-parse --verify --quiet "refs/tags/$version" >/dev/null; then
+            echo "::error::Tag $version already exists"
+            exit 1
+          fi
+          echo "Releasing $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
   build:
     needs: prepare
@@ -69,7 +90,7 @@ jobs:
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.version }}
+          VERSION: ${{ needs.prepare.outputs.version }}
           BRANCH: ${{ inputs.branch }}
           SHA: ${{ needs.prepare.outputs.sha }}
           PRERELEASE: ${{ inputs.prerelease }}
