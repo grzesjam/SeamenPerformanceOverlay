@@ -1130,7 +1130,12 @@ void SteamVRLogic::OnTimeoutPumpEvents()
 			{
 			case vr::VREvent_MouseMove:
 				{
+#ifdef __linux__
+					// SteamVR on Linux reports overlay mouse Y with a bottom-left origin
+					QPointF ptNewMouse( vrEvent.data.mouse.x, widget->height() - vrEvent.data.mouse.y );
+#else
 					QPointF ptNewMouse( vrEvent.data.mouse.x, vrEvent.data.mouse.y );
+#endif
 
 					if (m_isScaling && vr::VROverlay()) {
 						if (m_scaleButtonPressX < 0.0f) {
