@@ -197,6 +197,9 @@ void SystemResourcesHandler::getSystemGpuTemperature() {
     }
 }
 #else
+#include <QDir>
+#include <QFile>
+#include <QRegularExpression>
 #include <fstream>
 #include <sstream>
 
@@ -255,6 +258,70 @@ private:
     int (*getTemperature)(Device, unsigned int, unsigned int*) = nullptr;
 };
 
+// AMD GPUs using the amdgpu kernel driver expose VRAM and temperature through sysfs.
+class AmdMetrics {
+public:
+    explicit AmdMetrics(const QString& sysfsRoot) {
+        // Pick the AMD GPU with the most VRAM so a discrete card wins over an integrated one.
+        QDir drm(sysfsRoot + QStringLiteral("/class/drm"));
+        const QRegularExpression cardName(QStringLiteral("^card\\d+$"));
+        unsigned long long bestVram = 0;
+        for (const QString& card : drm.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+            if (!cardName.match(card).hasMatch()) continue;
+            const QString device = drm.filePath(card) + QStringLiteral("/device");
+            unsigned long long vram = 0;
+            if (readText(device + QStringLiteral("/vendor")) != QStringLiteral("0x1002")
+                || !readNumber(device + QStringLiteral("/mem_info_vram_total"), vram)
+                || vram <= bestVram) continue;
+            bestVram = vram;
+            devicePath = device;
+        }
+        if (devicePath.isEmpty()) return;
+
+        QDir hwmon(devicePath + QStringLiteral("/hwmon"));
+        for (const QString& entry : hwmon.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+            const QString dir = hwmon.filePath(entry);
+            for (int i = 1; i <= 3; ++i) {
+                const QString input = dir + QStringLiteral("/temp%1_input").arg(i);
+                if (!QFile::exists(input)) continue;
+                // "edge" is the GPU core sensor, comparable to what NVML reports
+                if (temperaturePath.isEmpty() || readText(dir + QStringLiteral("/temp%1_label").arg(i)) == QStringLiteral("edge"))
+                    temperaturePath = input;
+            }
+            if (!temperaturePath.isEmpty()) break;
+        }
+        qInfo() << "Using AMD GPU telemetry from" << devicePath;
+    }
+
+    bool available() const { return !devicePath.isEmpty(); }
+
+    bool memory(unsigned long long& total, unsigned long long& used) const {
+        return available()
+            && readNumber(devicePath + QStringLiteral("/mem_info_vram_total"), total)
+            && readNumber(devicePath + QStringLiteral("/mem_info_vram_used"), used);
+    }
+
+    int temperature() const {
+        unsigned long long milliCelsius = 0;
+        return !temperaturePath.isEmpty() && readNumber(temperaturePath, milliCelsius)
+            ? static_cast<int>(milliCelsius / 1000) : -1;
+    }
+
+private:
+    static QString readText(const QString& path) {
+        QFile file(path);
+        return file.open(QIODevice::ReadOnly) ? QString::fromLatin1(file.readAll()).trimmed() : QString();
+    }
+    static bool readNumber(const QString& path, unsigned long long& value) {
+        bool ok = false;
+        value = readText(path).toULongLong(&ok);
+        return ok;
+    }
+
+    QString devicePath;
+    QString temperaturePath;
+};
+
 namespace {
 bool readMemory(float& total, float& used) {
     std::ifstream file("/proc/meminfo");
@@ -285,7 +352,8 @@ bool readMemory(float& total, float& used) {
 }
 
 SystemResourcesHandler::SystemResourcesHandler(QObject* parent)
-    : QObject(parent), m_nvidiaMetrics(std::make_unique<NvidiaMetrics>()) {
+    : QObject(parent), m_nvidiaMetrics(std::make_unique<NvidiaMetrics>()),
+      m_amdMetrics(std::make_unique<AmdMetrics>(qEnvironmentVariable("SEAMEN_SYSFS_ROOT", QStringLiteral("/sys")))) {
     m_systemResources.systemVram = -1;
     m_systemResourceUsage.vramUsage = -1;
     getSystemTotalVram();
@@ -302,24 +370,38 @@ void SystemResourcesHandler::getSystemRamUsage() {
     readMemory(m_systemResources.systemRam, m_systemResourceUsage.ramUsage);
 }
 
-void SystemResourcesHandler::getSystemTotalVram() {
+namespace {
+bool readGpuMemory(const NvidiaMetrics& nvidia, const AmdMetrics& amd, float& total, float& used) {
+    constexpr float GiB = 1024.0f * 1024.0f * 1024.0f;
     NvidiaMetrics::MemoryInfo info{};
-    if (m_nvidiaMetrics->memory(info))
-        m_systemResources.systemVram = static_cast<float>(info.total) / (1024.0f * 1024.0f * 1024.0f);
+    unsigned long long amdTotal = 0, amdUsed = 0;
+    if (nvidia.memory(info)) {
+        total = static_cast<float>(info.total) / GiB;
+        used = static_cast<float>(info.used) / GiB;
+    } else if (amd.memory(amdTotal, amdUsed)) {
+        total = static_cast<float>(amdTotal) / GiB;
+        used = static_cast<float>(amdUsed) / GiB;
+    } else {
+        return false;
+    }
+    return true;
+}
+}
+
+void SystemResourcesHandler::getSystemTotalVram() {
+    float used = 0;
+    readGpuMemory(*m_nvidiaMetrics, *m_amdMetrics, m_systemResources.systemVram, used);
 }
 
 void SystemResourcesHandler::getSystemVramUsage() {
-    NvidiaMetrics::MemoryInfo info{};
-    if (m_nvidiaMetrics->memory(info)) {
-        m_systemResources.systemVram = static_cast<float>(info.total) / (1024.0f * 1024.0f * 1024.0f);
-        m_systemResourceUsage.vramUsage = static_cast<float>(info.used) / (1024.0f * 1024.0f * 1024.0f);
-    } else {
+    if (!readGpuMemory(*m_nvidiaMetrics, *m_amdMetrics, m_systemResources.systemVram, m_systemResourceUsage.vramUsage))
         m_systemResourceUsage.vramUsage = -1;
-    }
 }
 
 void SystemResourcesHandler::getSystemGpuTemperature() {
-    m_systemResourceUsage.gpuTemperature = m_nvidiaMetrics->temperature();
+    int temperature = m_nvidiaMetrics->temperature();
+    if (temperature < 0) temperature = m_amdMetrics->temperature();
+    m_systemResourceUsage.gpuTemperature = temperature;
 }
 #endif
 

@@ -14,7 +14,7 @@ The frame time consistency graph is a first among VR Overlays and allows users t
 
 ## Compatability
 As long as you connect to SteamVR, this overlay *should* work with any headset and controllers. Or even without controllers!
-Windows is supported. Linux support is experimental and targets NVIDIA's proprietary driver and SteamVR on X11 (or an XWayland session).
+Windows is supported. Linux support is experimental and targets NVIDIA's proprietary driver or AMD's `amdgpu` driver and SteamVR on X11 (or an XWayland session).
 
 
 ## Gallery
@@ -38,7 +38,7 @@ The overlay will install itself to SteamVR the first time it is ran. The next ti
 > If you have the Steam version of this overlay installed, it can interfere with the GitHub version and vice versa. It is recommended to keep one at a time.
 
 ### Linux (experimental)
-Download the `SeamenPerformanceOverlay-linux-x86_64` artifact from a successful Linux build in GitHub Actions and extract its `.tar.gz`. Install SteamVR, the NVIDIA proprietary driver (including NVML), and the Qt 6 runtime libraries and platform plugins. On Ubuntu 24.04:
+Download the `SeamenPerformanceOverlay-linux-x86_64` artifact from a successful Linux build in GitHub Actions and extract its `.tar.gz`. Install SteamVR, the NVIDIA proprietary driver (including NVML) or the standard AMD `amdgpu` driver, and the Qt 6 runtime libraries and platform plugins. On Ubuntu 24.04:
 
 ```bash
 sudo apt install libqt6core6t64 libqt6gui6t64 libqt6widgets6t64 libqt6opengl6t64 libqt6openglwidgets6t64 libqt6charts6 libqt6multimedia6 qt6-qpa-plugins
@@ -46,7 +46,7 @@ cd SeamenPerformanceOverlay
 QT_QPA_PLATFORM=xcb ./SeamenPerformanceOverlay
 ```
 
-Start SteamVR first and keep the extracted directory in a permanent location: SteamVR registers its manifest for automatic startup. NVIDIA VRAM and temperature readings use NVML's first GPU (index 0); on multi-GPU systems that may not be the GPU used by SteamVR. If NVML is unavailable, VRAM and temperature are shown as unavailable. The standalone Linux build does not include Steam achievements or DLC integration.
+Start SteamVR first and keep the extracted directory in a permanent location: SteamVR registers its manifest for automatic startup. NVIDIA VRAM and temperature readings use NVML's first GPU (index 0); on multi-GPU systems that may not be the GPU used by SteamVR. If NVML is unavailable, VRAM and GPU temperature (`edge` sensor) are read from the AMD GPU with the most VRAM via sysfs; if neither is available they are shown as unavailable. The standalone Linux build does not include Steam achievements or DLC integration.
 
 
 ## Features

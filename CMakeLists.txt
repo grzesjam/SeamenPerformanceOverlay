@@ -220,6 +220,7 @@ if (BUILD_TESTING AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
             Qt::Core Qt::Gui Qt::Widgets Qt::OpenGL Qt::OpenGLWidgets Qt::Multimedia OpenVR::API)
     add_test(NAME linux_resources_available COMMAND test_linux_resources)
     add_test(NAME linux_resources_unavailable COMMAND test_linux_resources unavailable)
-    set_tests_properties(linux_resources_available linux_resources_unavailable PROPERTIES
+    add_test(NAME linux_resources_amd COMMAND test_linux_resources amd)
+    set_tests_properties(linux_resources_available linux_resources_unavailable linux_resources_amd PROPERTIES
             ENVIRONMENT_MODIFICATION "LD_LIBRARY_PATH=path_list_prepend:$<TARGET_FILE_DIR:test_nvml>")
 endif ()

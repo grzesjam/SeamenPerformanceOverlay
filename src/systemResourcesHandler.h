@@ -27,6 +27,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #else
 #include <memory>
 class NvidiaMetrics;
+class AmdMetrics;
 #endif
 #include <iostream>
 #include <QObject>
@@ -74,6 +75,7 @@ private:
     PDH_HCOUNTER m_vramCounter = nullptr;
 #else
     std::unique_ptr<NvidiaMetrics> m_nvidiaMetrics;
+    std::unique_ptr<AmdMetrics> m_amdMetrics;
 #endif
 
     bool m_vramWarningTriggered = false;
