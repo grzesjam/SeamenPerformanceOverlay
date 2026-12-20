@@ -135,6 +135,9 @@ tar -C package -czf SeamenPerformanceOverlay-linux-x86_64.tar.gz SeamenPerforman
 
 Steamworks integration remains enabled by default on Windows; it can be enabled on Linux with `-DENABLE_STEAMWORKS=ON` and a compatible SDK.
 
+#### Publishing a Linux release
+Run the **Release** workflow from the GitHub Actions tab, choose the branch and enter a version such as `v2026.8.2p4-L1` (upstream version followed by `-L<linux fork version>`). It builds that branch, tags the built commit and publishes a GitHub release with the `.tar.gz` attached.
+
 ## Contact
 For **feedback, bug reports**, and/or **feature requests**, join the Discord: https://discord.gg/j2skervRuZ 
 You can also report issues on the [Issues page.](https://github.com/Trixxle/SeamenPerformanceOverlay/issues)
