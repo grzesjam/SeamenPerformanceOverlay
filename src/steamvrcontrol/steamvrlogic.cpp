@@ -702,7 +702,10 @@ void SteamVRLogic::RenderDirtyOverlayScenes() {
 
     if (!mainVisible && !panicVisible) return;
 
-    m_pOpenGLContext->makeCurrent(m_pOffscreenSurface.get());
+    if (!m_pOpenGLContext->makeCurrent(m_pOffscreenSurface.get())) {
+        qWarning() << "Failed to make the overlay OpenGL context current.";
+        return;
+    }
 
     // --- MAIN SCENE ---
     if (mainVisible && m_pFbo && m_pMainPaintDevice) {
@@ -763,7 +766,7 @@ void SteamVRLogic::RenderDirtyOverlayScenes() {
 void SteamVRLogic::submitOverlayTexture(vr::VROverlayHandle_t handle, GLuint textureId) {
 	if (textureId == 0) return;
 
-	QOpenGLExtraFunctions *gl = QOpenGLContext::currentContext()->extraFunctions();
+	QOpenGLExtraFunctions *gl = m_pOpenGLContext->extraFunctions();
 
 	// On Linux SteamVR copies the texture using this context's GL state, so QPainter's
 	// leftover scissor/stencil/blend state would produce an empty overlay.
@@ -787,6 +790,9 @@ void SteamVRLogic::submitOverlayTexture(vr::VROverlayHandle_t handle, GLuint tex
 
 	vr::Texture_t texture = {(void*)(uintptr_t)textureId, vr::TextureType_OpenGL, vr::ColorSpace_Auto};
 	const vr::EVROverlayError error = vr::VROverlay()->SetOverlayTexture(handle, &texture);
+	// On Linux the SteamVR client records its texture copy in this context; flush so it runs now
+	// instead of sitting in the queue until the next (possibly much later) render.
+	gl->glFlush();
 	static vr::EVROverlayError lastLoggedError = vr::VROverlayError_None;
 	if (error != lastLoggedError) {
 		if (error != vr::VROverlayError_None)
@@ -1945,6 +1951,21 @@ QString SteamVRLogic::GetTrackedDeviceString(vr::IVRSystem *pHmd, vr::TrackedDev
 	return buf;
 }
 
+std::unique_ptr<QOpenGLFramebufferObject> SteamVRLogic::createClearedFbo(const QSize &size) {
+	// Other Qt code may have changed the current context since Init()
+	m_pOpenGLContext->makeCurrent(m_pOffscreenSurface.get());
+	auto fbo = std::make_unique<QOpenGLFramebufferObject>(size, GL_TEXTURE_2D);
+	if (!fbo->isValid()) qWarning() << "Failed to create overlay framebuffer of size" << size;
+
+	// Areas that are never marked dirty would otherwise contain uninitialized memory
+	QOpenGLFunctions *gl = m_pOpenGLContext->functions();
+	fbo->bind();
+	gl->glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+	gl->glClear(GL_COLOR_BUFFER_BIT);
+	fbo->release();
+	return fbo;
+}
+
 void SteamVRLogic::SetWidget( QWidget *pWidget) {
     if( m_pScene )
     {
@@ -1963,7 +1984,7 @@ void SteamVRLogic::SetWidget( QWidget *pWidget) {
 	//int fboWidth = m_pScene->sceneRect().width();
 	//int fboHeight = m_pScene->sceneRect().height();
 	//m_pFbo = new QOpenGLFramebufferObject(fboWidth, fboHeight, GL_TEXTURE_2D);
-	m_pFbo = std::make_unique<QOpenGLFramebufferObject>(pWidget->width(), pWidget->height(), GL_TEXTURE_2D);
+	m_pFbo = createClearedFbo(pWidget->size());
 	m_pMainPaintDevice = std::make_unique<QOpenGLPaintDevice>(pWidget->width(), pWidget->height());
 
     if( vr::VROverlay() )
@@ -1991,7 +2012,7 @@ void SteamVRLogic::SetPanicWidget(QWidget *pWidget) {
 	}
 	m_pPanicWidget = pWidget;
 
-	m_pPanicFbo = std::make_unique<QOpenGLFramebufferObject>(pWidget->width(), pWidget->height(), GL_TEXTURE_2D);
+	m_pPanicFbo = createClearedFbo(pWidget->size());
 	m_pPanicPaintDevice = std::make_unique<QOpenGLPaintDevice>(pWidget->width(), pWidget->height());
 
 	if( vr::VROverlay() )

@@ -195,6 +195,7 @@ private:
     void saveDistanceFadeStart();
     void RenderDirtyOverlayScenes();
     void submitOverlayTexture(vr::VROverlayHandle_t handle, GLuint textureId);
+    std::unique_ptr<QOpenGLFramebufferObject> createClearedFbo(const QSize &size);
     void checkClosestControllerForRole();
     void attemptControllerBind();
     float calculateOverlayDistance();
