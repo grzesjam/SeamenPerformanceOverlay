@@ -136,6 +136,13 @@ SteamVRLogic::initializationError SteamVRLogic::Init() {
 		qWarning() << "Failed to make the offscreen OpenGL context current.";
 		return eOpenGLFailedToInitialize;
 	}
+	{
+		QOpenGLFunctions *f = m_pOpenGLContext->functions();
+		qInfo() << "OpenGL:" << QGuiApplication::platformName()
+		           << reinterpret_cast<const char*>(f->glGetString(GL_VENDOR))
+		           << reinterpret_cast<const char*>(f->glGetString(GL_RENDERER))
+		           << reinterpret_cast<const char*>(f->glGetString(GL_VERSION));
+	}
 
 	m_pScene = std::make_unique<QGraphicsScene>();
 	connect( m_pScene.get(), SIGNAL(changed(const QList<QRectF>&)), this, SLOT( OnSceneChanged(const QList<QRectF>&)) );
@@ -720,33 +727,7 @@ void SteamVRLogic::RenderDirtyOverlayScenes() {
         painter.end();
         m_pFbo->release();
 
-        GLuint unTexture = m_pFbo->texture();
-
-        if (unTexture != 0) {
-            vr::Texture_t texture = {(void*)(uintptr_t)unTexture, vr::TextureType_OpenGL, vr::ColorSpace_Auto};
-
-        	QOpenGLExtraFunctions *gl = QOpenGLContext::currentContext()->extraFunctions();
-
-        	// Insert a sync fence into the GPU command stream
-        	GLsync fence = gl->glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
-        	gl->glFlush(); // Ensure the fence is pushed to the queue
-
-        	// Wait for the GPU to reach the fence, yielding the CPU while waiting
-        	GLenum waitReturn = GL_UNSIGNALED;
-        	while (waitReturn != GL_ALREADY_SIGNALED && waitReturn != GL_CONDITION_SATISFIED) {
-        		// Wait for up to 1ms
-        		waitReturn = gl->glClientWaitSync(fence, GL_SYNC_FLUSH_COMMANDS_BIT, 1000000);
-
-        		if (waitReturn == GL_TIMEOUT_EXPIRED) {
-        			// GPU is busy. Yield the CPU manually instead of spin-waiting
-        			QThread::yieldCurrentThread();
-        		}
-        	}
-
-        	gl->glDeleteSync(fence);
-
-            vr::VROverlay()->SetOverlayTexture(m_ulOverlayHandle, &texture);
-        }
+        submitOverlayTexture(m_ulOverlayHandle, m_pFbo->texture());
 
         // 5. Reset state
         m_mainSceneDirty = false;
@@ -772,15 +753,46 @@ void SteamVRLogic::RenderDirtyOverlayScenes() {
         panicPainter.end();
         m_pPanicFbo->release();
 
-        GLuint unPanicTexture = m_pPanicFbo->texture();
-        if (unPanicTexture != 0) {
-            vr::Texture_t texture = {(void*)(uintptr_t)unPanicTexture, vr::TextureType_OpenGL, vr::ColorSpace_Auto};
-            vr::VROverlay()->SetOverlayTexture(m_ulPanicOverlayHandle, &texture);
-        }
+        submitOverlayTexture(m_ulPanicOverlayHandle, m_pPanicFbo->texture());
 
         m_panicSceneDirty = false;
         m_panicSceneDirtyRect = QRect();
     }
+}
+
+void SteamVRLogic::submitOverlayTexture(vr::VROverlayHandle_t handle, GLuint textureId) {
+	if (textureId == 0) return;
+
+	QOpenGLExtraFunctions *gl = QOpenGLContext::currentContext()->extraFunctions();
+
+	// On Linux SteamVR copies the texture using this context's GL state, so QPainter's
+	// leftover scissor/stencil/blend state would produce an empty overlay.
+	gl->glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	gl->glDisable(GL_SCISSOR_TEST);
+	gl->glDisable(GL_DEPTH_TEST);
+	gl->glDisable(GL_STENCIL_TEST);
+	gl->glDisable(GL_BLEND);
+	gl->glDisable(GL_CULL_FACE);
+	gl->glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+
+	// Wait for rendering to finish, yielding the CPU instead of spin-waiting
+	GLsync fence = gl->glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+	gl->glFlush();
+	GLenum waitReturn = GL_UNSIGNALED;
+	while (waitReturn != GL_ALREADY_SIGNALED && waitReturn != GL_CONDITION_SATISFIED && waitReturn != GL_WAIT_FAILED) {
+		waitReturn = gl->glClientWaitSync(fence, GL_SYNC_FLUSH_COMMANDS_BIT, 1000000);
+		if (waitReturn == GL_TIMEOUT_EXPIRED) QThread::yieldCurrentThread();
+	}
+	gl->glDeleteSync(fence);
+
+	vr::Texture_t texture = {(void*)(uintptr_t)textureId, vr::TextureType_OpenGL, vr::ColorSpace_Auto};
+	const vr::EVROverlayError error = vr::VROverlay()->SetOverlayTexture(handle, &texture);
+	static vr::EVROverlayError lastLoggedError = vr::VROverlayError_None;
+	if (error != lastLoggedError) {
+		if (error != vr::VROverlayError_None)
+			qWarning() << "SetOverlayTexture failed:" << vr::VROverlay()->GetOverlayErrorNameFromEnum(error);
+		lastLoggedError = error;
+	}
 }
 
 void SteamVRLogic::checkClosestControllerForRole() {

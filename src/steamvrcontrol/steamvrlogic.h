@@ -194,6 +194,7 @@ private:
     void saveController();
     void saveDistanceFadeStart();
     void RenderDirtyOverlayScenes();
+    void submitOverlayTexture(vr::VROverlayHandle_t handle, GLuint textureId);
     void checkClosestControllerForRole();
     void attemptControllerBind();
     float calculateOverlayDistance();

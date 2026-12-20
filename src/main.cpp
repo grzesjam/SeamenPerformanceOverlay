@@ -89,6 +89,21 @@ void myLogMessageHandler(const QtMsgType type, const QMessageLogContext& context
 
 int main(int argc, char *argv[])
 {
+#ifdef __linux__
+    // SteamVR shares OpenGL overlay textures through GLX; an EGL/Wayland context renders blank in VR.
+    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM"))
+        qputenv("QT_QPA_PLATFORM", "xcb");
+    if (qEnvironmentVariableIsEmpty("QT_XCB_GL_INTEGRATION"))
+        qputenv("QT_XCB_GL_INTEGRATION", "xcb_glx");
+#endif
+
+    QSurfaceFormat format;
+    format.setMajorVersion( 4 );
+    format.setMinorVersion( 1 );
+    format.setRenderableType(QSurfaceFormat::OpenGL);
+    format.setProfile( QSurfaceFormat::CoreProfile );
+    QSurfaceFormat::setDefaultFormat( format );
+
     QApplication a(argc, argv);
 
     qInstallMessageHandler(myLogMessageHandler);
@@ -108,12 +123,6 @@ int main(int argc, char *argv[])
         QApplication::setFont(comicSans);
     }
 
-    QSurfaceFormat format;
-    format.setMajorVersion( 4 );
-    format.setMinorVersion( 1 );
-    format.setRenderableType(QSurfaceFormat::OpenGL);
-    format.setProfile( QSurfaceFormat::CoreProfile );
-    QSurfaceFormat::setDefaultFormat( format );
     if (a.arguments().contains("--safe-mode")) {
         // This will force the software renderer.
         qputenv("QT_QPA_PLATFORM_PLUGIN", "windows:softwarerenderer");
@@ -123,6 +132,11 @@ int main(int argc, char *argv[])
     qDebug() << "System supports OpenGL calls. Hardware accelerated render enabled.";
 
     QSharedMemory shared("62d60669-bb94-4a94-88bb-b964890a7e04");
+#ifndef _WIN32
+    // On Unix a crashed instance leaves the segment behind; attaching and detaching
+    // destroys it if no live process still uses it.
+    if (shared.attach()) shared.detach();
+#endif
     if( !shared.create( 512, QSharedMemory::ReadWrite) )
     {
         QString errorMessage = "Another instance of Seamen Performance Overlay is already running.";
